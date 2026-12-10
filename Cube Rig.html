@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Cube Rig</title>
+<meta name="claude:search" content="Rig completo de guitarra no navegador do celular. Recebe o áudio da guitarra pela entrada USB (como a interface da Cube Baby) e aplica noise gate, compressor, boost, simulador de amp com três modelos e EQ, carregador de IR em arquivo wav, tremolo, delay com tap tempo e reverb ajustável. Visual escuro com detalhes laranja, feito para celular.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#0b0b0c;--card:#17171a;--line:#2a2a30;--tx:#ececf0;--mut:#8d8d98;--ac:#ff7a1a;--ok:#3ddc84;--er:#ff5a5a;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--bg:#f4f4f6;--card:#fff;--line:#dcdce2;--tx:#18181c;--mut:#666672}}
+:root[data-theme="dark"]{--bg:#0b0b0c;--card:#17171a;--line:#2a2a30;--tx:#ececf0;--mut:#8d8d98}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.4 system-ui,sans-serif;padding:14px}
+h1{font-size:20px;margin:0 0 2px;letter-spacing:1px}h1 b{color:var(--ac)}
+.sub{color:var(--mut);margin:0 0 12px;font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.card.off{opacity:.5}
+.hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.hd h2{font-size:14px;margin:0;letter-spacing:1px}
+button,select{font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--tx);padding:10px 12px}
+#go{background:var(--ac);color:#111;border:0;font-weight:700;width:100%}
+select{width:100%;margin-top:6px}
+.sw{width:46px;height:26px;border-radius:13px;background:var(--line);border:0;padding:0;position:relative}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--mut);transition:.15s}
+.sw.on{background:var(--ac)}.sw.on::after{left:23px;background:#111}
+.p{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:13px}
+.p span:first-child{width:86px;color:var(--mut)}
+.p input{flex:1;accent-color:var(--ac);min-width:0}
+.p .v{width:60px;text-align:right;font-variant-numeric:tabular-nums}
+#st{font-size:13px;margin-top:8px;min-height:18px}.ok{color:var(--ok)}.er{color:var(--er)}
+.meter{height:10px;background:var(--bg);border:1px solid var(--line);border-radius:6px;overflow:hidden;margin-top:6px}
+#bar{height:100%;width:0;background:var(--ok);transition:width .05s}
+.tip{font-size:12px;color:var(--mut);margin-top:6px}
+</style>
+</head>
+<body>
+<h1>CUBE <b>RIG</b></h1>
+<p class="sub">Rig completo no celular, com a Cube Baby como interface.</p>
+<div class="card">
+<button id="go">Ligar áudio</button>
+<select id="dev"></select>
+<div id="st"></div>
+<div class="meter"><div id="bar"></div></div>
+<div class="tip">Use fones de ouvido para evitar microfonia.</div>
+</div>
+<div id="fx"></div>
+<script>
+var ctx=null,stream=null,N={},irOk=false;
+var on={gate:true,comp:false,boost:false,amp:true,ir:false,trem:false,delay:false,rev:true};
+var $=function(i){return document.getElementById(i)};
+var DEF={
+gate:{t:'NOISE GATE',p:[['thr','Limiar',-80,-20,-55,1,' dB'],['rel','Release',0.02,0.6,0.15,0.01,' s']]},
+comp:{t:'COMPRESSOR',p:[['cth','Limiar',-60,0,-24,1,' dB'],['crt','Razão',1,20,4,0.5,':1'],['mk','Ganho final',0,12,3,0.5,' dB']]},
+boost:{t:'BOOSTER',p:[['bg','Ganho',0,18,6,0.5,' dB']]},
+amp:{t:'AMP',x:'<select id="model"><option value="0">Clean</option><option value="1" selected>Crunch</option><option value="2">Lead</option></select>',
+p:[['ag','Gain',0,10,4,0.1,''],['ab','Graves',-12,12,0,0.5,' dB'],['am','Médios',-12,12,0,0.5,' dB'],['at','Agudos',-12,12,0,0.5,' dB'],['av','Volume',-18,6,-3,0.5,' dB']]},
+ir:{t:'IR / CAB',x:'<button id="irb">Carregar IR (.wav)</button><input type="file" id="irf" accept=".wav,audio/*" hidden><div class="tip" id="irn">Nenhum IR carregado.</div>',
+p:[['il','Nível',-12,12,0,0.5,' dB']]},
+trem:{t:'TREMOLO',p:[['tr','Velocidade',0.5,12,5,0.1,' Hz'],['td','Profundidade',0,1,0.5,0.05,'']]},
+delay:{t:'DELAY',x:'<button id="tap">Tap tempo</button>',
+p:[['tm','Tempo',50,1000,380,5,' ms'],['fb','Repetições',0,0.9,0.35,0.05,''],['dt','Tom',1000,8000,4000,100,' Hz'],['dm','Mix',0,1,0.3,0.05,'']]},
+rev:{t:'REVERB',p:[['rdec','Duração',0.5,6,2.2,0.1,' s'],['rdmp','Abafamento',0,1,0.5,0.05,''],['rpre','Pré-delay',0,100,20,1,' ms'],['rm','Mix',0,1,0.25,0.05,'']]}
+};
+var V={};
+function build(){
+var h='';
+Object.keys(DEF).forEach(function(k){
+h+='<div class="card'+(on[k]?'':' off')+'" id="c_'+k+'"><div class="hd"><h2>'+DEF[k].t+'</h2><button class="sw'+(on[k]?' on':'')+'" data-k="'+k+'"></button></div>'+(DEF[k].x||'');
+DEF[k].p.forEach(function(p){V[p[0]]=p[4];
+h+='<div class="p"><span>'+p[1]+'</span><input type="range" id="r_'+p[0]+'" min="'+p[2]+'" max="'+p[3]+'" step="'+p[5]+'" value="'+p[4]+'"><span class="v" id="v_'+p[0]+'">'+p[4]+p[6]+'</span></div>';});
+h+='</div>';});
+$('fx').innerHTML=h;V.model=1;
+Object.keys(DEF).forEach(function(k){DEF[k].p.forEach(function(p){
+var r=$('r_'+p[0]);
+r.oninput=function(e){V[p[0]]=parseFloat(e.target.value);$('v_'+p[0]).textContent=e.target.value+p[6];apply();};
+if(p[0]==='rdec'||p[0]==='rdmp'||p[0]==='rpre')r.onchange=mkRev;});});
+document.querySelectorAll('.sw').forEach(function(b){b.onclick=function(){
+var k=b.dataset.k;on[k]=!on[k];b.classList.toggle('on',on[k]);$('c_'+k).classList.toggle('off',!on[k]);apply();};});
+$('model').onchange=function(e){V.model=parseInt(e.target.value,10);apply();};
+$('irb').onclick=function(){$('irf').click()};
+$('irf').onchange=loadIR;
+var taps=[];$('tap').onclick=function(){var n=Date.now();taps.push(n);taps=taps.filter(function(x){return n-x<3000});
+if(taps.length>1){var s=0;for(var i=1;i<taps.length;i++)s+=taps[i]-taps[i-1];var ms=Math.max(50,Math.min(1000,Math.round(s/(taps.length-1))));
+V.tm=ms;$('r_tm').value=ms;$('v_tm').textContent=ms+' ms';apply();}};}
+function db(x){return Math.pow(10,x/20)}
+var K=[1.5,5,14],CMP=[1,0.8,0.6];
+function curve(k){var n=2048,c=new Float32Array(n);for(var i=0;i<n;i++){var x=i*2/n-1;c[i]=Math.tanh(k*(x+0.05*k/14))-Math.tanh(k*0.05*k/14);}return c;}
+function blk(inp,fi,fo){var o=ctx.createGain(),d=ctx.createGain(),w=ctx.createGain();inp.connect(d);d.connect(o);inp.connect(fi);fo.connect(w);w.connect(o);
+return {out:o,set:function(x){var t=ctx.currentTime;d.gain.setTargetAtTime(x?0:1,t,0.02);w.gain.setTargetAtTime(x?1:0,t,0.02);}};}
+function apply(){
+if(!ctx)return;var t=ctx.currentTime,T=function(p,v){p.setTargetAtTime(v,t,0.02)};
+T(N.comp.threshold,on.comp?V.cth:0);T(N.comp.ratio,on.comp?V.crt:1);T(N.mk.gain,on.comp?db(V.mk):1);
+T(N.boost.gain,on.boost?db(V.bg):1);
+N.ampB.set(on.amp);T(N.drive.gain,1+V.ag*3);N.shp.curve=N.curves[V.model];
+T(N.lo.gain,V.ab);T(N.mid.gain,V.am);T(N.hi.gain,V.at);T(N.av.gain,db(V.av)*CMP[V.model]);
+N.irB.set(on.ir&&irOk);T(N.irg.gain,db(V.il));
+var d=on.trem?V.td:0;T(N.trem.gain,1-d/2);T(N.depth.gain,d/2);T(N.lfo.frequency,V.tr);
+T(N.dly.delayTime,V.tm/1000);T(N.fb.gain,V.fb);T(N.dtone.frequency,V.dt);T(N.dw.gain,on.delay?V.dm:0);
+T(N.rw.gain,on.rev?V.rm:0);}
+function mkRev(){
+if(!ctx)return;var sr=ctx.sampleRate,pre=Math.floor(sr*V.rpre/1000),len=pre+Math.floor(sr*V.rdec),b=ctx.createBuffer(2,len,sr),a=1-V.rdmp*0.9;
+for(var c=0;c<2;c++){var d=b.getChannelData(c),z=0;for(var i=pre;i<len;i++){var tt=(i-pre)/(len-pre);z+=a*((Math.random()*2-1)*Math.exp(-6.9*tt)-z);d[i]=z;}}
+N.rev.buffer=b;}
+function loadIR(e){
+var f=e.target.files[0];if(!f)return;
+if(!ctx){$('irn').textContent='Ligue o áudio primeiro e depois carregue o IR.';return;}
+f.arrayBuffer().then(function(ab){return ctx.decodeAudioData(ab)}).then(function(buf){
+N.ir.buffer=buf;irOk=true;on.ir=true;$('c_ir').classList.remove('off');document.querySelector('[data-k="ir"]').classList.add('on');
+$('irn').textContent='IR: '+f.name+' ('+buf.length+' amostras)';apply();}).catch(function(){$('irn').textContent='Não consegui ler esse arquivo como áudio.';});}
+function say(m,ok){$('st').textContent=m;$('st').className=ok?'ok':'er';}
+function stop(){if(stream)stream.getTracks().forEach(function(t){t.stop()});if(ctx)ctx.close();ctx=null;stream=null;irOk=false;}
+function start(id){
+stop();
+var a={echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1};
+if(id)a.deviceId={exact:id};
+navigator.mediaDevices.getUserMedia({audio:a}).then(function(s){
+stream=s;ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+var C=function(m){return ctx.createBiquadFilter()};
+var src=ctx.createMediaStreamSource(s);
+N.an=ctx.createAnalyser();N.an.fftSize=512;N.gate=ctx.createGain();
+N.comp=ctx.createDynamicsCompressor();N.comp.knee.value=6;N.comp.attack.value=0.005;N.comp.release.value=0.15;
+N.mk=ctx.createGain();N.boost=ctx.createGain();
+var hp=C();hp.type='highpass';hp.frequency.value=80;
+N.drive=ctx.createGain();N.shp=ctx.createWaveShaper();N.shp.oversample='4x';N.curves=K.map(curve);
+var lp=C();lp.type='lowpass';lp.frequency.value=5500;
+N.lo=C();N.lo.type='lowshelf';N.lo.frequency.value=120;
+N.mid=C();N.mid.type='peaking';N.mid.frequency.value=700;N.mid.Q.value=0.8;
+N.hi=C();N.hi.type='highshelf';N.hi.frequency.value=3500;
+N.av=ctx.createGain();
+src.connect(N.an);src.connect(N.gate);N.gate.connect(N.comp);N.comp.connect(N.mk);N.mk.connect(N.boost);
+var ampIn=N.boost;
+ampIn.connect(hp);hp.connect(N.drive);N.drive.connect(N.shp);N.shp.connect(lp);lp.connect(N.lo);N.lo.connect(N.mid);N.mid.connect(N.hi);N.hi.connect(N.av);
+N.ampB=blk(ampIn,hp,N.av);
+N.ir=ctx.createConvolver();N.irg=ctx.createGain();N.ir.connect(N.irg);
+N.irB=blk(N.ampB.out,N.ir,N.irg);
+N.trem=ctx.createGain();N.lfo=ctx.createOscillator();N.depth=ctx.createGain();N.lfo.connect(N.depth);N.depth.connect(N.trem.gain);N.lfo.start();
+N.irB.out.connect(N.trem);
+N.dly=ctx.createDelay(1.5);N.fb=ctx.createGain();N.dtone=C();N.dtone.type='lowpass';N.dw=ctx.createGain();var dOut=ctx.createGain();
+N.trem.connect(dOut);N.trem.connect(N.dly);N.dly.connect(N.dtone);N.dtone.connect(N.fb);N.fb.connect(N.dly);N.dly.connect(N.dw);N.dw.connect(dOut);
+N.rev=ctx.createConvolver();N.rw=ctx.createGain();var rOut=ctx.createGain();
+dOut.connect(rOut);dOut.connect(N.rev);N.rev.connect(N.rw);N.rw.connect(rOut);rOut.connect(ctx.destination);
+mkRev();apply();loop();
+navigator.mediaDevices.enumerateDevices().then(function(l){
+var sel=$('dev'),cur=s.getAudioTracks()[0].getSettings().deviceId;sel.innerHTML='';
+l.filter(function(d){return d.kind==='audioinput'}).forEach(function(d,i){
+var o=document.createElement('option');o.value=d.deviceId;o.textContent=d.label||('Entrada '+(i+1));if(d.deviceId===cur)o.selected=true;sel.appendChild(o);});});
+say('Áudio ligado. Latência do navegador: cerca de '+(ctx.baseLatency?Math.round(ctx.baseLatency*1000):0)+' ms (a total costuma ser maior).',true);
+$('go').textContent='Desligar áudio';
+}).catch(function(e){say('Erro ('+(e.name||'?')+'): '+(e.message||'sem detalhe'),false);});}
+var buf=new Float32Array(512),hold=0;
+function loop(){
+if(!ctx)return;
+N.an.getFloatTimeDomainData(buf);
+var s=0;for(var i=0;i<buf.length;i++)s+=buf[i]*buf[i];
+var lv=20*Math.log10(Math.sqrt(s/buf.length)+1e-9);
+$('bar').style.width=Math.max(0,Math.min(100,(lv+80)*100/80))+'%';
+var t=ctx.currentTime,open=1;
+if(on.gate){if(lv>V.thr)hold=t+0.08;open=(t<hold)?1:0;}
+N.gate.gain.setTargetAtTime(open,t,open?0.004:V.rel/3);
+requestAnimationFrame(loop);}
+$('go').onclick=function(){
+if(ctx){stop();$('go').textContent='Ligar áudio';say('Desligado.',true);$('bar').style.width='0';return;}
+if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){say('Este navegador não permite acesso ao áudio.',false);return;}
+start(null);};
+$('dev').onchange=function(){start($('dev').value);};
+build();
+</script>
+</body>
+</html>
